@@ -50,6 +50,29 @@ const received = () =>
     .map((entry: any) => entry.received);
 
 describe("reatomConvexClient", () => {
+  test("warns through its logger when session IDs fall back to Math.random", () => {
+    vi.stubGlobal("crypto", undefined);
+    try {
+      const logger = {
+        log: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        logVerbose: vi.fn(),
+      };
+      const convex = reatomConvexClient(URL, {
+        ...clientOptions(server),
+        logger,
+      });
+      const id = context.start().run(() => internals(convex).sessionId());
+      expect(id).toMatch(
+        /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+      );
+      expect(logger.warn).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("connects on first use and subscribes what is read", async () => {
     const frame = context.start();
     const convex = reatomConvexClient(URL, clientOptions(server));
