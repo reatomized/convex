@@ -12,7 +12,7 @@ npm install @reatomized/convex convex @reatom/core
 
 `convex` and `@reatom/core` are peer dependencies. The client takes function
 references and `ConvexError` from your `convex`, and its atoms live in your
-app's Reatom context. It speaks the sync protocol of convex 1.51.0.
+app's Reatom context. It speaks the sync protocol of convex 1.52.0.
 
 ## Usage
 
@@ -307,10 +307,10 @@ that uses this client hangs after its work is done. The fix is on Reatom's
 installs from a URL only with `--allow-remote`):
 
 ```sh
-npm install --allow-remote=root @reatom/core@https://pkg.pr.new/@reatom/core@5f42184
+npm install --allow-remote=root @reatom/core@https://pkg.pr.new/@reatom/core@ad31b80
 ```
 
-Convex 1.51.0 requires Node 22 or later, which has a global `WebSocket`.
+Convex 1.52.0 requires Node 22 or later, which has a global `WebSocket`.
 
 ## Differences from convex/browser
 

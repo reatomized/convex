@@ -8,7 +8,7 @@ implementation stays upstream's; imports of its server and values modules use
 the public `convex/server` and `convex/values` peer entry points.
 
 The branch develops against the pkg.pr.new preview of Reatom's `v1001` branch at
-`reatom/reatom@5f42184`, which includes the fix that lets Node exit with Reatom
+`reatom/reatom@ad31b80`, which includes the fix that lets Node exit with Reatom
 loaded.
 
 ```sh
