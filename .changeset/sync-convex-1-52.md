@@ -11,5 +11,5 @@ stored mutation result to anyone who presents the same session and request IDs.
 Without it, as in React Native with no polyfill, the client warns once and uses
 `Math.random`.
 
-The client waits 3 seconds before it reconnects when a text search index exceeds
-its in-memory limit.
+Reconnects start from a 3-second backoff, not 1 second, when a text search index
+exceeds its in-memory limit.
