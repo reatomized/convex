@@ -1,3 +1,4 @@
+import fs from "fs";
 import { describe, expect, test, vi } from "vitest";
 import { makeFunctionReference } from "convex/server";
 import type { BaseConvexClient } from "../sync/client.js";
@@ -686,6 +687,42 @@ describe("protocol", () => {
       log({ retries: client.connectionState().connectionRetries });
       await client.close();
     });
+  });
+
+  test("every server disconnect reason waits as long as upstream", async () => {
+    const reasons = Array.from(
+      fs
+        .readFileSync("src/browser/sync/web_socket_manager.ts", "utf8")
+        .matchAll(/^ {2}(\w+): \{ timeout: \d+ \},$/gm),
+      ([, reason]) => reason,
+    );
+    expect(reasons).toContain("TextIndexTooLarge");
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      await expectParity(async ({ impl, server, log, settle }) => {
+        for (const reason of reasons) {
+          const client = new impl.BaseConvexClient(
+            URL,
+            () => {},
+            clientOptions(server),
+          );
+          server.open();
+          server.drop(1011, reason);
+          await settle();
+          const sockets = server.sockets.length;
+          let waited = 0;
+          while (server.sockets.length === sockets && waited < 10_000) {
+            await vi.advanceTimersByTimeAsync(500);
+            waited += 500;
+          }
+          log({ reason, waited });
+          server.open();
+          await client.close();
+        }
+      });
+    } finally {
+      random.mockRestore();
+    }
   });
 
   test("removed queries, unknown responses and query logs", async () => {

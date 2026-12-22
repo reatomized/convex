@@ -60,21 +60,21 @@
   },
   "peerDependencies": {
     "@reatom/core": "^1001.3.0",
-    "convex": "^1.51.0"
+    "convex": "^1.52.0"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.3",
+    "@changesets/cli": "^3.2.0",
     "@eslint/js": "^10.0.1",
-    "@reatom/core": "https://pkg.pr.new/@reatom/core@5f42184",
+    "@reatom/core": "https://pkg.pr.new/@reatom/core@ad31b80",
     "@types/node": "^24.0.0",
-    "convex": "1.51.0",
-    "eslint": "^10.14.0",
-    "globals": "^17.14.0",
+    "convex": "1.52.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "happy-dom": "^21.0.4",
     "typescript": "~5.0.3",
-    "typescript-eslint": "^8.72.0",
+    "typescript-eslint": "^8.77.0",
     "typescript6": "npm:typescript@~6.0.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

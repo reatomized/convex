@@ -571,7 +571,7 @@ export function reatomConvexClient(
       root: context(),
       started: false,
       closed: false,
-      sessionId: newSessionId(),
+      sessionId: newSessionId(logger),
       entries: new WeakCache(),
       paginated: new WeakCache(),
       byId: new Map(),
