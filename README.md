@@ -329,6 +329,8 @@ Convex 1.52.0 requires Node 22 or later, which has a global `WebSocket`.
   connection by the time a call is sent or sent again, its promise rejects.
   convex/browser sends it as whoever is signed in. Calls made before a sign-in
   completes go out as the identity it brings.
+- A socket that connects while `setAuth` fetches a token waits for it.
+  convex/browser authenticates that connection with the previous token.
 - `setAuth` during a reauthentication reconnects. convex/browser leaves the
   socket stopped.
 - With `expectAuth`, a socket that opened before the first token sends `Connect`

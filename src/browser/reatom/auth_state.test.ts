@@ -34,15 +34,18 @@ const authenticated = () =>
 const fakeProvider = (name: string) => {
   const isLoading = atom(false, `${name}.isLoading`);
   const session = atom<string | null>(null, `${name}.session`);
+  /** Token fetches wait for this. */
+  const network = { up: Promise.resolve() };
   const provider: AuthProvider = {
     isLoading,
     session,
     fetchToken: async () => {
       const sub = session();
+      await network.up;
       return sub === null ? null : jwt({ sub });
     },
   };
-  return { provider, isLoading, session };
+  return { provider, isLoading, session, network };
 };
 
 test("follows the provider's session and the server's answer", async () => {
@@ -208,10 +211,13 @@ const connectAs = async (sub: string) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const frame = context.start();
   const convex = reatomConvexClient(URL, clientOptions(server));
-  const { provider, session } = fakeProvider("lib");
+  const { provider, session, network } = fakeProvider("lib");
   frame.run(() => session.set(sub));
   const auth = reatomAuthState(convex, provider);
   const unsubscribe = frame.run(() => auth.status.subscribe(noop));
+  // Called before the first token arrives.
+  const early = frame.run(() => convex.mutation("notes:early", {}));
+  early.catch(noop);
   await settle();
   server.open();
   await settle();
@@ -222,7 +228,7 @@ const connectAs = async (sub: string) => {
     unsubscribe();
     await frame.run(() => convex.close());
   };
-  return { frame, convex, auth, session, stop };
+  return { frame, convex, auth, session, network, early, stop };
 };
 
 /** Requests the server received since the trace was `from` entries long. */
@@ -233,16 +239,16 @@ const requestsSince = (from: number) =>
     .map((entry: any) => entry.udfPath);
 
 test("requests of one identity are not sent as another", async () => {
-  const { frame, convex, session, stop } = await connectAs("alice");
+  const { frame, convex, session, early, stop } = await connectAs("alice");
   const sent = frame.run(() => convex.mutation("notes:sent", {}));
   const reflected = frame.run(() => convex.mutation("notes:reflected", {}));
-  server.respond(1, { value: "saved" });
+  server.respond(2, { value: "saved" });
   await settle();
   server.drop();
   await settle();
   const queued = frame.run(() => convex.mutation("notes:queued", {}));
   const approve = frame.run(() => convex.action("agents:approve", {}));
-  const results = Promise.allSettled([sent, reflected, queued, approve]);
+  const results = Promise.allSettled([early, sent, reflected, queued, approve]);
   const from = trace.length;
 
   frame.run(() => session.set("bob"));
@@ -251,12 +257,34 @@ test("requests of one identity are not sent as another", async () => {
 
   expect(authenticated().slice(-1)).toEqual(["bob"]);
   expect(requestsSince(from)).toEqual([]);
+  // The new connection starts past the finished mutation.
+  server.transition([]);
   expect(await results).toMatchObject([
+    { reason: { message: expect.stringContaining("may have run") } },
     { reason: { message: expect.stringContaining("may have run") } },
     { value: "saved" },
     { reason: { message: expect.stringContaining("not sent") } },
     { reason: { message: expect.stringContaining("not sent") } },
   ]);
+  await stop();
+});
+
+test("a call made while the next session's token loads waits for it", async () => {
+  const { frame, convex, session, network, stop } = await connectAs("alice");
+  server.drop();
+  await settle();
+  let up!: () => void;
+  network.up = new Promise((resolve) => (up = resolve));
+  frame.run(() => session.set("bob"));
+  await settle();
+  void frame.run(() => convex.mutation("notes:bobs", {}));
+  const from = trace.length;
+  await reconnect();
+  expect(requestsSince(from)).toEqual([]);
+  up();
+  await settle();
+  expect(authenticated()).toEqual(["alice", "bob"]);
+  expect(requestsSince(from)).toEqual(["notes:bobs"]);
   await stop();
 });
 
@@ -272,7 +300,7 @@ test("requests survive a reconnect with a new token of the same identity", async
   frame.run(() => session.set("alice"));
   await settle();
   await reconnect();
-  expect(requestsSince(from)).toEqual(["notes:queued"]);
+  expect(requestsSince(from)).toEqual(["notes:early", "notes:queued"]);
   await stop();
 });
 
