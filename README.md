@@ -324,6 +324,13 @@ Convex 1.52.0 requires Node 22 or later, which has a global `WebSocket`.
 - When a token fetch returns `null` for a signed-in client, the client sends the
   server `Authenticate` without a token. convex/browser drops that message while
   the socket is paused for the fetch, so the server keeps the old identity.
+- A mutation or action goes to the server only as the identity that called it,
+  the token's `iss` and `sub`. When another identity, or none, holds the
+  connection by the time a call is sent or sent again, its promise rejects.
+  convex/browser sends it as whoever is signed in. Calls made before a sign-in
+  completes go out as the identity it brings.
+- `setAuth` during a reauthentication reconnects. convex/browser leaves the
+  socket stopped.
 - With `expectAuth`, a socket that opened before the first token sends `Connect`
   once the token arrives. convex/browser never sends it, and `hasEverConnected`
   stays false.

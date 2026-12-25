@@ -1,5 +1,5 @@
 import { atom, context, noop } from "@reatom/core";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { reatomAuthState, type AuthProvider } from "./auth_state.js";
 import { reatomConvexClient } from "./client.js";
 import {
@@ -189,4 +189,102 @@ test("isRefreshing is set while a refused token is replaced", async () => {
   });
   unsubscribe();
   await frame.run(() => convex.close());
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Lets the reconnect backoff pass and completes the new socket's handshake. */
+const reconnect = async () => {
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(server.sockets).toHaveLength(2);
+  server.open();
+  await settle();
+};
+
+/** Signs `sub` in on an open connection. */
+const connectAs = async (sub: string) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const frame = context.start();
+  const convex = reatomConvexClient(URL, clientOptions(server));
+  const { provider, session } = fakeProvider("lib");
+  frame.run(() => session.set(sub));
+  const auth = reatomAuthState(convex, provider);
+  const unsubscribe = frame.run(() => auth.status.subscribe(noop));
+  await settle();
+  server.open();
+  await settle();
+  server.transition([]);
+  await settle();
+  frame.run(() => expect(auth.isAuthenticated()).toBe(true));
+  const stop = async () => {
+    unsubscribe();
+    await frame.run(() => convex.close());
+  };
+  return { frame, convex, auth, session, stop };
+};
+
+/** Requests the server received since the trace was `from` entries long. */
+const requestsSince = (from: number) =>
+  trace
+    .slice(from)
+    .filter((entry: any) => ["Mutation", "Action"].includes(entry.received))
+    .map((entry: any) => entry.udfPath);
+
+test("requests of one identity are not sent as another", async () => {
+  const { frame, convex, session, stop } = await connectAs("alice");
+  const sent = frame.run(() => convex.mutation("notes:sent", {}));
+  const reflected = frame.run(() => convex.mutation("notes:reflected", {}));
+  server.respond(1, { value: "saved" });
+  await settle();
+  server.drop();
+  await settle();
+  const queued = frame.run(() => convex.mutation("notes:queued", {}));
+  const approve = frame.run(() => convex.action("agents:approve", {}));
+  const results = Promise.allSettled([sent, reflected, queued, approve]);
+  const from = trace.length;
+
+  frame.run(() => session.set("bob"));
+  await settle();
+  await reconnect();
+
+  expect(authenticated().slice(-1)).toEqual(["bob"]);
+  expect(requestsSince(from)).toEqual([]);
+  expect(await results).toMatchObject([
+    { reason: { message: expect.stringContaining("may have run") } },
+    { value: "saved" },
+    { reason: { message: expect.stringContaining("not sent") } },
+    { reason: { message: expect.stringContaining("not sent") } },
+  ]);
+  await stop();
+});
+
+test("requests survive a reconnect with a new token of the same identity", async () => {
+  const { frame, convex, session, stop } = await connectAs("alice");
+  server.drop();
+  await settle();
+  void frame.run(() => convex.mutation("notes:queued", {}));
+  const from = trace.length;
+  // Signed out and in again: another session, the same person.
+  frame.run(() => session.set(null));
+  await settle();
+  frame.run(() => session.set("alice"));
+  await settle();
+  await reconnect();
+  expect(requestsSince(from)).toEqual(["notes:queued"]);
+  await stop();
+});
+
+test("a session change while a refused token is replaced reconnects", async () => {
+  const { frame, auth, session, stop } = await connectAs("alice");
+  server.authError("expired", { authUpdateAttempted: false });
+  frame.run(() => session.set("bob"));
+  await settle();
+  await reconnect();
+  server.transition([]);
+  await settle();
+  expect(authenticated().slice(-1)).toEqual(["bob"]);
+  frame.run(() => expect(auth.isAuthenticated()).toBe(true));
+  await stop();
 });

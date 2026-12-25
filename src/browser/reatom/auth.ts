@@ -395,6 +395,8 @@ export function reatomAuth(
       }
       logVerbose("resuming WS after auth token fetch");
       sync.resumeSocket();
+      // In case this replaced a reauthentication, which stops the socket.
+      sync.tryRestartSocket();
     },
     `${name}.setConfig`,
   );
