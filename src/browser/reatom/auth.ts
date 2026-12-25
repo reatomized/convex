@@ -87,6 +87,8 @@ type AuthRuntime = {
   root: Frame;
   /** Bumped by `setConfig` and `stop`, so a token fetched meanwhile is dropped. */
   configVersion: number;
+  /** The latest `setConfig`, the one that may resume the socket. */
+  pause: number;
   lastRefreshChange: boolean;
   /** Attempts to confirm the latest fresh token. */
   tokenConfirmationAttempts: number;
@@ -107,6 +109,7 @@ export function reatomAuth(
     (): AuthRuntime => ({
       root: context(),
       configVersion: 0,
+      pause: 0,
       lastRefreshChange: false,
       tokenConfirmationAttempts: 0,
     }),
@@ -367,36 +370,50 @@ export function reatomAuth(
       onChange: (isAuthenticated: boolean) => void,
       onRefreshChange?: (isRefreshing: boolean) => void,
     ) => {
+      const rt = peek(runtime);
+      const pause = ++rt.pause;
       resetAuthState();
       logVerbose("pausing WS for auth token fetch");
       sync.pauseSocket();
-      const token = await wrap(
-        fetchTokenAndGuardAgainstRace(fetchToken, {
-          forceRefreshToken: false,
-        }),
-      );
-      if (token.isFromOutdatedConfig) return;
-      const config: AuthConfig = {
-        fetchToken,
-        onAuthChange: onChange,
-        onRefreshChange,
-      };
-      if (token.value) {
-        setAuthState({
-          state: "waitingForServerConfirmationOfCachedToken",
-          config,
-          hasRetried: false,
-        });
-        sync.authenticate(token.value);
-      } else {
-        setAuthState({ state: "initialRefetch", config });
-        // Try again with `forceRefreshToken: true`.
-        await wrap(refetchToken());
+      try {
+        const token = await wrap(
+          fetchTokenAndGuardAgainstRace(fetchToken, {
+            forceRefreshToken: false,
+          }),
+        );
+        if (token.isFromOutdatedConfig) return;
+        const config: AuthConfig = {
+          fetchToken,
+          onAuthChange: onChange,
+          onRefreshChange,
+        };
+        if (token.value) {
+          setAuthState({
+            state: "waitingForServerConfirmationOfCachedToken",
+            config,
+            hasRetried: false,
+          });
+          sync.authenticate(token.value);
+        } else {
+          setAuthState({ state: "initialRefetch", config });
+          // Try again with `forceRefreshToken: true`.
+          await wrap(refetchToken());
+        }
+      } catch (error) {
+        if (rt.pause !== pause) return;
+        // The client may still hold the previous session's token.
+        logger.error(`Failed to fetch an auth token: ${String(error)}`);
+        if (sync.hasAuth()) sync.clearAuth();
+        setAndReportAuthFailed(onChange);
+      } finally {
+        // A later `setConfig` waits for its own token.
+        if (rt.pause === pause) {
+          logVerbose("resuming WS after auth token fetch");
+          sync.resumeSocket();
+          // In case this replaced a reauthentication, which stops the socket.
+          sync.tryRestartSocket();
+        }
       }
-      logVerbose("resuming WS after auth token fetch");
-      sync.resumeSocket();
-      // In case this replaced a reauthentication, which stops the socket.
-      sync.tryRestartSocket();
     },
     `${name}.setConfig`,
   );
@@ -473,6 +490,7 @@ export function reatomAuth(
       resetAuthState();
       // Drops a token fetch in progress.
       peek(runtime).configVersion++;
+      peek(runtime).pause++;
       logVerbose(`config version bumped to ${peek(runtime).configVersion}`);
     },
   };

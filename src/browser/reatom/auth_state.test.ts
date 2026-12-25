@@ -288,6 +288,45 @@ test("a call made while the next session's token loads waits for it", async () =
   await stop();
 });
 
+test("a replaced sign-in does not release the next one's pause", async () => {
+  const { frame, convex, stop } = await connectAs("alice");
+  const fetches: Array<(token: string | null) => void> = [];
+  const fetchToken = () =>
+    new Promise<string | null>((resolve) => fetches.push(resolve));
+  frame.run(() => convex.setAuth(fetchToken));
+  // No token, so the client forces a refetch, which the next sign-in replaces.
+  fetches[0](null);
+  await settle();
+  frame.run(() => convex.setAuth(fetchToken));
+  void frame.run(() => convex.mutation("notes:bobs", {}));
+  const from = trace.length;
+  fetches[1](null);
+  await settle();
+  expect(requestsSince(from)).toEqual([]);
+  fetches[2](jwt({ sub: "bob" }));
+  await settle();
+  expect(authenticated().slice(-1)).toEqual(["bob"]);
+  expect(requestsSince(from)).toEqual(["notes:bobs"]);
+  await stop();
+});
+
+test("a failed token fetch signs out and reconnects", async () => {
+  const { frame, auth, session, network, stop } = await connectAs("alice");
+  server.drop();
+  await settle();
+  network.up = Promise.reject(new Error("offline"));
+  frame.run(() => session.set("bob"));
+  await settle();
+  frame.run(() => expect(auth.status()).toBe("rejected"));
+  const from = trace.length;
+  await reconnect();
+  expect(trace.slice(from)).toMatchObject([
+    { socket: "constructed" },
+    { received: "Connect" },
+  ]);
+  await stop();
+});
+
 test("requests survive a reconnect with a new token of the same identity", async () => {
   const { frame, convex, session, stop } = await connectAs("alice");
   server.drop();
