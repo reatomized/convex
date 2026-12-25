@@ -26,6 +26,7 @@ export type { AuthProvider } from "./auth_state.js";
 type SessionState = {
   data: { session?: { id: string } | null | undefined } | null;
   isPending: boolean;
+  refetch?: () => Promise<unknown>;
 };
 type SessionData<Client extends BetterAuthClient> = ReturnType<
   Client["useSession"]["get"]
@@ -208,6 +209,25 @@ export function reatomBetterAuthProvider<Client extends BetterAuthClient>(
     }
   }, `${name}._start`);
 
+  /**
+   * A token from the server, `null` for another session's: a sign-in in another
+   * tab changes the cookie before this tab's store hears of it. The store then
+   * reloads, and its new session asks for a token of its own. `cachedOwner` is
+   * the session while the store loads.
+   */
+  const requestToken = async (cachedOwner: string | undefined) => {
+    const { data } = await authClient.convex
+      .token({ fetchOptions: { throw: false } })
+      .catch(() => ({ data: null }));
+    if (!data?.token) return null;
+    const owner = tokenSessionId(data.token);
+    const store = authClient.useSession.get();
+    const id = store.data?.session?.id ?? cachedOwner;
+    if (!owner || !id || owner === id) return data.token;
+    await store.refetch?.();
+    return null;
+  };
+
   const fetchToken: AuthTokenFetcher = action(
     async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
       // The store can change before its listener runs.
@@ -235,12 +255,7 @@ export function reatomBetterAuthProvider<Client extends BetterAuthClient>(
         (store.isPending || (id && (!owner || owner === id)))
       )
         return cached;
-      const request = authClient.convex
-        .token({ fetchOptions: { throw: false } })
-        .then(
-          ({ data }) => data?.token || null,
-          () => null,
-        );
+      const request = requestToken(owner);
       const box = { request, session };
       pending.set(box);
       try {

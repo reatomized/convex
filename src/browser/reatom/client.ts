@@ -337,14 +337,33 @@ type AuthToken =
       impersonating?: UserIdentityAttributes | undefined;
     };
 
+/** Who the server takes the token for, `undefined` when the client can't tell. */
+const identityOf = (token: AuthToken | undefined): string | undefined => {
+  if (token === undefined) return undefined;
+  if (token.tokenType === "Admin") {
+    return `admin ${JSON.stringify(token.impersonating)}`;
+  }
+  try {
+    const { iss, sub } = jwtDecode<{ iss?: string; sub?: string }>(token.value);
+    return sub === undefined ? undefined : `${iss}|${sub}`;
+  } catch {
+    return undefined;
+  }
+};
+
 type Request = {
   message: MutationRequest | ActionRequest;
+  /** Who made the call; `undefined` until a pending sign-in sends it. */
+  caller: string | undefined;
   requestedAt: Date;
   resolve: (result: FunctionResult) => void;
 } & (
   | { status: "NotSent" | "Requested" }
   | { status: "Completed"; result: FunctionResult; ts: TS }
 );
+
+const isFrom = ({ caller }: Request, identity: string | undefined) =>
+  caller === undefined || caller === identity;
 
 /** A query reference, or a function path. */
 export type QueryRef =
@@ -960,11 +979,19 @@ export function reatomConvexClient(
     });
 
   const request = (message: MutationRequest | ActionRequest) => {
+    const authState = auth.state().state;
+    const token = authToken();
+    // Until `setAuth` fetches its token, the client holds the previous one.
+    const signingIn =
+      token?.tokenType === "User" &&
+      (authState === "noAuth" || authState === "initialRefetch");
+    const caller = signingIn ? undefined : identityOf(token);
     const sent = socket.send(message);
     return new Promise<FunctionResult>((resolve) => {
       updateRequests((all) =>
         all.set(message.requestId, {
           message,
+          caller,
           status: sent ? "Requested" : "NotSent",
           requestedAt: new Date(),
           resolve,
@@ -1052,14 +1079,18 @@ export function reatomConvexClient(
    */
   const restartRequests = () => {
     const rt = peek(runtime);
+    const caller = identityOf(authToken());
     rt.requestsOlderThanRestart = new Set(requests().keys());
     const messages: ClientMessage[] = [];
     const lost: Request[] = [];
     updateRequests((all) => {
       for (const [requestId, current] of all) {
         if (current.status === "NotSent") {
-          all.set(requestId, { ...current, status: "Requested" });
+          all.set(requestId, { ...current, caller, status: "Requested" });
           messages.push(current.message);
+        } else if (current.status === "Completed" && !isFrom(current, caller)) {
+          // `Connect` carries its timestamp, so the first transition passes it.
+          continue;
         } else if (current.message.type === "Mutation") {
           messages.push(current.message);
         } else {
@@ -1080,11 +1111,12 @@ export function reatomConvexClient(
   };
 
   const resumeRequests = () => {
+    const caller = identityOf(authToken());
     const messages: ClientMessage[] = [];
     updateRequests((all) => {
       for (const [requestId, current] of all) {
         if (current.status !== "NotSent") continue;
-        all.set(requestId, { ...current, status: "Requested" });
+        all.set(requestId, { ...current, caller, status: "Requested" });
         messages.push(current.message);
       }
     });
@@ -1151,8 +1183,39 @@ export function reatomConvexClient(
     );
   };
 
+  /** Fails the requests the server would run as someone other than their caller. */
+  const failForeignRequests = (reconnected: boolean) => {
+    const rt = peek(runtime);
+    const identity = identityOf(authToken());
+    const failed: Request[] = [];
+    const mutations = new Map<RequestId, FunctionResult>();
+    for (const [requestId, current] of requests()) {
+      if (current.status === "Completed" || isFrom(current, identity)) continue;
+      // An open connection already has it, under its caller.
+      if (!reconnected && current.status !== "NotSent") continue;
+      const result: FunctionResult = {
+        success: false,
+        errorMessage:
+          current.status === "NotSent"
+            ? "The signed-in identity changed, so the call was not sent"
+            : "Connection lost and the signed-in identity changed; the call may have run",
+        logLines: [],
+      };
+      current.resolve(result);
+      failed.push(current);
+      rt.requestsOlderThanRestart.delete(requestId);
+      if (current.message.type === "Mutation") mutations.set(requestId, result);
+    }
+    if (failed.length === 0) return;
+    updateRequests((all) =>
+      failed.forEach(({ message }) => all.delete(message.requestId)),
+    );
+    if (mutations.size > 0) ingest([], mutations);
+  };
+
   const onOpen = (reconnectMetadata: ReconnectMetadata) => {
     const rt = peek(runtime);
+    failForeignRequests(true);
     mark("convexWebSocketOpen");
     socket.send({
       ...reconnectMetadata,
@@ -1197,6 +1260,7 @@ export function reatomConvexClient(
 
   const onResume = () => {
     const rt = peek(runtime);
+    failForeignRequests(false);
     let querySet: QuerySetModification | undefined;
     if (rt.pending.size > 0) {
       const baseVersion = querySetVersion();

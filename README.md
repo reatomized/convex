@@ -227,8 +227,10 @@ Better Auth's client works without a framework, so you sign in through it;
 `reatomBetterAuthProvider` follows its session store, fetches Convex tokens, and
 trades the `ott` one-time token from a cross-domain OAuth redirect for the
 session. Its `data` atom is the store's session and user, typed by your client,
-and `completeSignIn(ott)` is the one-time token trade with an `error` atom.
-Neither entry point adds dependencies.
+and `completeSignIn(ott)` is the one-time token trade with an `error` atom. When
+the server returns a token of another session, because another tab signed in,
+the provider reloads the session store first, so the client never authenticates
+as someone `session` doesn't name. Neither entry point adds dependencies.
 
 For another library, pass any object with `isLoading` and `session` atoms and a
 `fetchToken` function. `session` should change when the identity does, such as a
@@ -324,6 +326,15 @@ Convex 1.52.0 requires Node 22 or later, which has a global `WebSocket`.
 - When a token fetch returns `null` for a signed-in client, the client sends the
   server `Authenticate` without a token. convex/browser drops that message while
   the socket is paused for the fetch, so the server keeps the old identity.
+- A mutation or action goes to the server only as the identity that called it,
+  the token's `iss` and `sub`. When another identity, or none, holds the
+  connection by the time a call is sent or sent again, its promise rejects.
+  convex/browser sends it as whoever is signed in. Calls made before a sign-in
+  completes go out as the identity it brings.
+- A socket that connects while `setAuth` fetches a token waits for it.
+  convex/browser authenticates that connection with the previous token.
+- `setAuth` during a reauthentication reconnects. convex/browser leaves the
+  socket stopped.
 - With `expectAuth`, a socket that opened before the first token sends `Connect`
   once the token arrives. convex/browser never sends it, and `hasEverConnected`
   stays false.

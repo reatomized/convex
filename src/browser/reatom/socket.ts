@@ -126,6 +126,8 @@ type SocketRuntime = {
     backoffMs: number;
   } | null;
   networkOnlineHandler: (() => void) | null;
+  /** Between `pause` and `resume`; a socket that connects meanwhile is paused. */
+  paused: boolean;
   /** Sent as an event once the network recovery reconnect opens. */
   pendingNetworkRecoveryInfo: { timeSavedMs: number } | null;
 };
@@ -156,6 +158,7 @@ export function reatomSocket(
       inactivityTimeout: null,
       scheduledReconnect: null,
       networkOnlineHandler: null,
+      paused: false,
       pendingNetworkRecoveryInfo: null,
     }),
     `${name}._runtime`,
@@ -417,7 +420,7 @@ export function reatomSocket(
     const ws = new webSocketConstructor(uri);
     logVerbose("constructed WebSocket");
     rt.ws = ws;
-    setState({ state: "connecting", paused: "no" });
+    setState({ state: "connecting", paused: rt.paused ? "yes" : "no" });
     // Started before onopen, so a failed handshake times out too.
     resetServerInactivityTimeout();
     ws.onopen = inRoot(() => onOpen(ws));
@@ -628,8 +631,9 @@ export function reatomSocket(
     },
     pause() {
       const current = state();
-      // Disconnected or stopped sockets have nothing to pause. A ready socket
-      // that hasn't sent its handshake still needs `onOpen` on resume.
+      peek(runtime).paused = true;
+      // A ready socket that hasn't sent its handshake still needs `onOpen` on
+      // resume.
       if (current.state === "connecting") {
         state.set({ ...current, paused: "yes" });
       } else if (
@@ -641,6 +645,7 @@ export function reatomSocket(
     },
     resume() {
       const current = state();
+      peek(runtime).paused = false;
       if (current.state === "connecting") {
         state.set({ state: "connecting", paused: "no" });
       } else if (current.state === "ready") {
