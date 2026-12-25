@@ -11,3 +11,7 @@ keeps the queue.
 
 A session change while the client replaced a refused token left the socket
 stopped until a reload. It reconnects now.
+
+`reatomBetterAuthProvider` no longer passes on a token of another session. After
+a sign-in in another tab, a token refresh authenticated the client as the new
+account while `session` and `data` still named the previous one.

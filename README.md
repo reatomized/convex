@@ -227,8 +227,10 @@ Better Auth's client works without a framework, so you sign in through it;
 `reatomBetterAuthProvider` follows its session store, fetches Convex tokens, and
 trades the `ott` one-time token from a cross-domain OAuth redirect for the
 session. Its `data` atom is the store's session and user, typed by your client,
-and `completeSignIn(ott)` is the one-time token trade with an `error` atom.
-Neither entry point adds dependencies.
+and `completeSignIn(ott)` is the one-time token trade with an `error` atom. When
+the server returns a token of another session, because another tab signed in,
+the provider reloads the session store first, so the client never authenticates
+as someone `session` doesn't name. Neither entry point adds dependencies.
 
 For another library, pass any object with `isLoading` and `session` atoms and a
 `fetchToken` function. `session` should change when the identity does, such as a

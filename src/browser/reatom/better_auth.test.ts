@@ -434,3 +434,46 @@ test("a refresh of the initial token outlasts its session's hydration", async ()
   fake.tokenRequests.shift()!(fresh);
   expect(await Promise.all([refresh, unforced])).toEqual([fresh, fresh]);
 });
+
+test("another tab's sign-in switches the session before the token", async () => {
+  const frame = context.start();
+  const fake = fakeClient();
+  const convex = reatomConvexClient(URL, clientOptions(server));
+  const auth = reatomAuthState(convex, reatomBetterAuthProvider(fake.client));
+  const signedIn = (id: string) => ({
+    data: { session: { id } },
+    isPending: false,
+    refetch: async () => fake.setSession(signedIn("bobs")),
+  });
+  fake.setSession(signedIn("alices"));
+  const unsubscribe = frame.run(() => auth.status.subscribe(noop));
+  await settle();
+  const alice = { sub: "alice", sessionId: "alices" };
+  fake.tokenRequests.shift()!(jwt(alice));
+  await settle();
+  server.open();
+  await settle();
+  server.transition([]);
+  await settle();
+
+  // The shared cookie is Bob's by the time Alice's tab refreshes its token.
+  fake.tokenRequests.shift()!(jwt({ sub: "bob", sessionId: "bobs" }));
+  await settle();
+  const subs = () =>
+    trace
+      .filter((entry) => entry.received === "Authenticate" && entry.value)
+      .map(
+        (entry) =>
+          JSON.parse(
+            Buffer.from(entry.value.split(".")[1], "base64url").toString(),
+          ).sub,
+      );
+  expect(subs()).toEqual(["alice"]);
+  frame.run(() => expect(auth.status()).toBe("loading"));
+
+  fake.tokenRequests.shift()!(jwt({ sub: "bob", sessionId: "bobs" }));
+  await settle();
+  expect(subs()).toEqual(["alice", "bob"]);
+  unsubscribe();
+  await frame.run(() => convex.close());
+});
