@@ -87,8 +87,8 @@ type AuthRuntime = {
   root: Frame;
   /** Bumped by `setConfig` and `stop`, so a token fetched meanwhile is dropped. */
   configVersion: number;
-  /** The latest `setConfig`, the one that may resume the socket. */
-  pause: number;
+  /** Bumped by `setConfig` and `stop`: an earlier flow leaves the socket alone. */
+  flow: number;
   lastRefreshChange: boolean;
   /** Attempts to confirm the latest fresh token. */
   tokenConfirmationAttempts: number;
@@ -109,7 +109,7 @@ export function reatomAuth(
     (): AuthRuntime => ({
       root: context(),
       configVersion: 0,
-      pause: 0,
+      flow: 0,
       lastRefreshChange: false,
       tokenConfirmationAttempts: 0,
     }),
@@ -330,11 +330,12 @@ export function reatomAuth(
         `retrying reauthentication, ${MAX_TOKEN_CONFIRMATION_ATTEMPTS - rt.tokenConfirmationAttempts} attempts remaining`,
       );
     }
+    const { flow } = rt;
     notifyRefreshChange(true);
     await wrap(sync.stopSocket());
     const afterStop = state();
     // `setConfig` or `stop` ran during the await.
-    if (afterStop.state === "noAuth") return;
+    if (rt.flow !== flow || afterStop.state === "noAuth") return;
     const token = await wrap(
       fetchTokenAndGuardAgainstRace(afterStop.config.fetchToken, {
         forceRefreshToken: true,
@@ -371,7 +372,7 @@ export function reatomAuth(
       onRefreshChange?: (isRefreshing: boolean) => void,
     ) => {
       const rt = peek(runtime);
-      const pause = ++rt.pause;
+      const flow = ++rt.flow;
       resetAuthState();
       logVerbose("pausing WS for auth token fetch");
       sync.pauseSocket();
@@ -400,14 +401,14 @@ export function reatomAuth(
           await wrap(refetchToken());
         }
       } catch (error) {
-        if (rt.pause !== pause) return;
+        if (rt.flow !== flow) return;
         // The client may still hold the previous session's token.
         logger.error(`Failed to fetch an auth token: ${String(error)}`);
         if (sync.hasAuth()) sync.clearAuth();
         setAndReportAuthFailed(onChange);
       } finally {
         // A later `setConfig` waits for its own token.
-        if (rt.pause === pause) {
+        if (rt.flow === flow) {
           logVerbose("resuming WS after auth token fetch");
           sync.resumeSocket();
           // In case this replaced a reauthentication, which stops the socket.
@@ -490,7 +491,7 @@ export function reatomAuth(
       resetAuthState();
       // Drops a token fetch in progress.
       peek(runtime).configVersion++;
-      peek(runtime).pause++;
+      peek(runtime).flow++;
       logVerbose(`config version bumped to ${peek(runtime).configVersion}`);
     },
   };

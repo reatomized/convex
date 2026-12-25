@@ -288,11 +288,43 @@ test("a call made while the next session's token loads waits for it", async () =
   await stop();
 });
 
-test("a replaced sign-in does not release the next one's pause", async () => {
-  const { frame, convex, stop } = await connectAs("alice");
+/** Token fetches that wait for the test to answer them. */
+const heldFetches = () => {
   const fetches: Array<(token: string | null) => void> = [];
   const fetchToken = () =>
     new Promise<string | null>((resolve) => fetches.push(resolve));
+  return { fetches, fetchToken };
+};
+
+test("a reauthentication from before a sign-in does not disturb it", async () => {
+  const { frame, convex, stop } = await connectAs("alice");
+  const { fetches, fetchToken } = heldFetches();
+  const { socket } = server;
+  let closed!: () => void;
+  socket.close = () => {
+    closed = () => socket.onclose?.({ code: 1000, reason: "" });
+  };
+  server.authError("expired", { authUpdateAttempted: false });
+  frame.run(() => convex.setAuth(fetchToken));
+  void frame.run(() => convex.mutation("notes:bobs", {}));
+  fetches[0](null);
+  await settle();
+  closed();
+  await settle();
+  // Only the sign-in's own forced refetch is left to answer.
+  expect(fetches).toHaveLength(2);
+  const from = trace.length;
+  fetches[1](jwt({ sub: "bob" }));
+  await settle();
+  await reconnect();
+  expect(authenticated().slice(-1)).toEqual(["bob"]);
+  expect(requestsSince(from).slice(-1)).toEqual(["notes:bobs"]);
+  await stop();
+});
+
+test("a replaced sign-in does not release the next one's pause", async () => {
+  const { frame, convex, stop } = await connectAs("alice");
+  const { fetches, fetchToken } = heldFetches();
   frame.run(() => convex.setAuth(fetchToken));
   // No token, so the client forces a refetch, which the next sign-in replaces.
   fetches[0](null);
