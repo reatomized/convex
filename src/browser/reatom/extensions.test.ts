@@ -163,6 +163,36 @@ describe("withConvexQuery", () => {
     });
   });
 
+  test("ignores a delayed fake retry after switching arguments or disconnecting", async () => {
+    const frame = context.start();
+    const convex = reatomConvexClientFake();
+    const ready = atom(false);
+    const a = atom({ id: 1 }).extend(withConvexQuery(convex, get));
+    const b = atom({ id: 1 }).extend(withConvexQuery(convex, get));
+    const seen: unknown[] = [];
+    const stop = frame.run(() => {
+      convex.handleQuery(get, ({ id }) =>
+        id === 1 && !ready() ? loading : String(id),
+      );
+      convex.failNext(get, new Error("failed"), ({ id }) => id === 1);
+      a.data.subscribe(noop);
+      return b.status.subscribe((status) => seen.push(status));
+    });
+    frame.run(() => {
+      expect(a.retry()).toBe(true);
+      expect(b.retry()).toBe(false);
+      a.set({ id: 2 });
+    });
+    await settle();
+    stop();
+    frame.run(() => {
+      ready.set(true);
+      expect(a.data()).toBe("2");
+    });
+    await settle();
+    expect(seen).toEqual(["error", "loading"]);
+  });
+
   test("subscribes the atom's arguments and swaps them in one message", async () => {
     const frame = context.start();
     const convex = reatomConvexClient(URL, clientOptions(server));
