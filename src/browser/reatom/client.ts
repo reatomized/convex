@@ -390,7 +390,7 @@ export type ArgsOf<Ref> = Ref extends AnyRef
   ? FunctionArgs<Ref>
   : Record<string, Value>;
 
-const functionName = (ref: { toString(): string } | string): string =>
+export const functionName = (ref: { toString(): string } | string): string =>
   typeof ref === "string" ? ref : getFunctionName(ref as any);
 
 const INITIAL_VERSION: StateVersion = {

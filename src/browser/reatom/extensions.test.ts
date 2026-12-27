@@ -29,6 +29,7 @@ import type { OptimisticLocalStore } from "convex/browser";
 import { ConvexError } from "convex/values";
 import { reatomConvexClient, type ReatomQuery } from "./client.js";
 import {
+  reatomConvexMutation,
   updateQuery,
   updateStore,
   withConvexAction,
@@ -509,6 +510,27 @@ describe("withConvexPaginatedQuery", () => {
       ),
     ).toHaveProperty("withConvexPaginatedQuery_ERROR");
   });
+});
+
+test("passes typed arguments directly to a mutation action", async () => {
+  const frame = context.start();
+  const convex = reatomConvexClientFake();
+  const save = reatomConvexMutation(() => convex, add, {
+    optimisticUpdate: updateStore((_store, args) => {
+      expectTypeOf(args).toEqualTypeOf<{ text: string }>();
+      expect(args.text).toBe("hello");
+    }),
+  });
+  expectTypeOf(save).parameters.toEqualTypeOf<[{ text: string }]>();
+  expectTypeOf(save).returns.toEqualTypeOf<Promise<string>>();
+  const result = frame.run(() => {
+    convex.handleMutation(add, ({ text }) => text);
+    const promise = save({ text: "hello" });
+    expect(save.ready()).toBe(false);
+    return promise;
+  });
+  await expect(result).resolves.toBe("hello");
+  expect(frame.run(() => save.ready())).toBe(true);
 });
 
 describe("withConvexMutation", () => {

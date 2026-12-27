@@ -38,6 +38,7 @@ import { convexToJson, type Value } from "convex/values";
 import type { FunctionResult } from "../sync/function_result.js";
 import type { PaginationStatus } from "../sync/pagination.js";
 import { functionError } from "./errors.js";
+import { functionName } from "./client.js";
 import type {
   ActionRef,
   ArgsOf,
@@ -757,6 +758,31 @@ export function withConvexMutation<
       ),
       withAsync(asyncOptions),
     ) as any;
+}
+
+/**
+ * A mutation action that passes its argument object directly to the client.
+ * The function path names the action.
+ *
+ * @public
+ */
+export function reatomConvexMutation<
+  Mutation extends MutationRef,
+  Err = Error,
+  EmptyErr = undefined,
+>(
+  client: ConvexClientSource,
+  mutation: Mutation,
+  options?: ConvexMutationOptions<ArgsOf<Mutation>, Err, EmptyErr>,
+): ConvexCallAction<
+  Action<[ArgsOf<Mutation>]>,
+  ReturnOf<Mutation>,
+  Err | EmptyErr
+> {
+  return action(
+    (args: ArgsOf<Mutation>) => args,
+    functionName(mutation),
+  ).extend(withConvexMutation(client, mutation, options));
 }
 
 /**

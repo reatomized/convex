@@ -150,6 +150,18 @@ const loaded = await wrap(loadNote(id));
   doesn't fit gets a `withConvexQuery_ERROR` property instead of the query
   atoms.
 
+Use `reatomConvexMutation` when the caller already has the argument object. The
+action takes one object, including `{}` for a mutation without arguments. It
+accepts the same options as `withConvexMutation` and exposes the same async
+state.
+
+```ts
+import { reatomConvexMutation } from "@reatomized/convex";
+
+const save = reatomConvexMutation(convex, api.notes.add);
+await wrap(save({ text: "Hello" }));
+```
+
 ### Optimistic updates
 
 `optimisticUpdate` takes `updateQuery(atom, update)`,
