@@ -12,6 +12,7 @@ import {
   atom,
   computed,
   context,
+  noop,
   peek,
   wrap,
   type Atom,
@@ -42,6 +43,7 @@ import type {
   ReatomConvexClient,
   ReatomQuery,
 } from "./client.js";
+import { withConnectionHooks } from "./connection_hooks.js";
 import { identityFromToken } from "./fake_auth.js";
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
 import { reatomPaginatedQuery, ReatomPaginatedQuery } from "./paginated.js";
@@ -313,7 +315,7 @@ export function reatomConvexClientFake(
     for (const failure of failures) {
       if (failure.matches(path, args)) {
         failures.delete(failure);
-        throw failure.error;
+        return failure.error;
       }
     }
   };
@@ -393,6 +395,12 @@ export function reatomConvexClientFake(
     if (existing !== undefined) return existing;
     const trace = `${name}.query#${udfPath}#${nextTraceId++}`;
     const attempt = atom(0, `${trace}.attempt`);
+    // Only injected errors expire when their last reader disconnects.
+    const failureLifetime = atom(0, `${trace}.failureLifetime`).extend(
+      withConnectionHooks(noop, () => {
+        failureLifetime.set((n) => n + 1);
+      }),
+    );
     const handlerOutcome = computed((): Outcome => {
       attempt();
       const handler = handlers().query.get(udfPath);
@@ -402,7 +410,11 @@ export function reatomConvexClientFake(
         for (const hold of peek(controls).holds) {
           if (hold.matches(udfPath, args)) return { status: "loading" };
         }
-        takeFailure(udfPath, args);
+        const failure = takeFailure(udfPath, args);
+        if (failure) {
+          failureLifetime();
+          return { status: "error", error: failure };
+        }
         returned = handler(args, functionContext());
       } catch (error) {
         return { status: "error", error: asError(error) };
@@ -523,7 +535,8 @@ export function reatomConvexClientFake(
             .filter((hold) => hold.matches(udfPath, args))
             .map((hold) => hold.promise);
           if (waits.length) await wrap(Promise.all(waits));
-          takeFailure(udfPath, args);
+          const failure = takeFailure(udfPath, args);
+          if (failure) throw failure;
           const returned = handler(serverArgs, functionContext());
           if (!(returned instanceof Promise)) settle();
           return received(type, udfPath, await wrap(Promise.resolve(returned)));

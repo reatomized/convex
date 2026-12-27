@@ -7,6 +7,7 @@ import {
 } from "convex/server";
 import type { OptimisticLocalStore } from "convex/browser";
 import { ConvexError } from "convex/values";
+import { withConvexQuery } from "./extensions.js";
 import { reatomAuthState } from "./auth_state.js";
 import { reatomConvexClient, type ReatomConvexClient } from "./client.js";
 import { clientOptions, FakeServer, settle } from "./parity_test_helpers.js";
@@ -42,6 +43,20 @@ const page = makeFunctionReference<
   { paginationOpts: PaginationOptions },
   PaginationResult<number>
 >("notes:page");
+
+test("consumes a failure once across one-shot query subscriptions", async () => {
+  const frame = context.start();
+  const convex = reatomConvexClientFake();
+  const load = action((id: number) => ({ id })).extend(
+    withConvexQuery(convex, get),
+  );
+  frame.run(() => {
+    convex.handleQuery(get, ({ id }) => String(id));
+    convex.failNext(get, new Error("once"));
+  });
+  await expect(frame.run(() => load(1))).rejects.toThrow("once");
+  await expect(frame.run(() => load(1))).resolves.toBe("1");
+});
 
 test("holds one query and fails it once on release", () => {
   const frame = context.start();
