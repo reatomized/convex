@@ -124,6 +124,8 @@ export interface ConvexQueryExt<T> {
   readonly status: Computed<ConvexQueryStatus>;
   /** Whether the query is not loading: it has a result or is skipped. */
   readonly ready: Computed<boolean>;
+  /** Retry the current query after an error. */
+  readonly retry: Action<[], boolean>;
 }
 
 /**
@@ -263,6 +265,8 @@ export function withConvexQuery<Query extends QueryRef>(
     // update recomputes as many atoms as reading the entry directly.
     const ext: ConvexQueryExt<T> = defineLazy(target, {
       query: entryOf,
+      retry: () =>
+        action(() => entryOf()()?.retry() ?? false, `${target.name}.retry`),
       // A computed that takes its previous state costs more to build, so only
       // `keepPreviousData` gets one.
       data: () =>

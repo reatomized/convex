@@ -349,7 +349,9 @@ export function reatomConvexClientFake(
     const existing = entries.get(token);
     if (existing !== undefined) return existing;
     const trace = `${name}.query#${udfPath}#${nextTraceId++}`;
+    const attempt = atom(0, `${trace}.attempt`);
     const handlerOutcome = computed((): Outcome => {
+      attempt();
       const handler = handlers().query.get(udfPath);
       if (handler === undefined) throw miss("query", udfPath);
       let returned: unknown;
@@ -382,6 +384,11 @@ export function reatomConvexClientFake(
       token,
       udfPath,
       args,
+      retry: action(() => {
+        if (outcome().status !== "error") return false;
+        attempt.set((n) => n + 1);
+        return true;
+      }, `${trace}.retry`),
       result: computed((): FunctionResult | undefined => {
         const current = outcome();
         if (current.status === "loading") return undefined;

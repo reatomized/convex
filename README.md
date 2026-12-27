@@ -105,19 +105,22 @@ const loadNote = action((id: Id<"notes">) => ({ id }), "loadNote").extend(
 const loaded = await wrap(loadNote(id));
 ```
 
-| Extension                  | On                                   | Adds                                                |
-| -------------------------- | ------------------------------------ | --------------------------------------------------- |
-| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `query`         |
-| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `query`   |
-| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`               |
-| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates |
-| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                     |
+| Extension                  | On                                   | Adds                                                 |
+| -------------------------- | ------------------------------------ | ---------------------------------------------------- |
+| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `retry`, `query` |
+| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `query`    |
+| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`                |
+| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates  |
+| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                      |
 
 - `withConvexQuery(client, ref, options)` on an atom adds the atoms of the
   `convex.query` entry for the current arguments, `query`. Equal arguments share
   one entry. When the arguments change, the new query replaces the old one in
   one `ModifyQuerySet`. `"skip"` subscribes nothing: `status` is `skipped`,
   `ready` is true and `query` is `undefined`.
+- After an error, call `note.retry()` on the atom or its query entry. It returns
+  true when it starts a new subscription. All readers of the same entry see the
+  new result. A skipped, loading or successful query returns false.
 - `withConvexPaginatedQuery(client, ref, { initialNumItems, id })` takes the
   arguments without `paginationOpts`. While skipped, `results` is empty and
   `status` is `Skipped`.

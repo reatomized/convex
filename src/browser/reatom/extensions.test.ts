@@ -84,6 +84,84 @@ const requests = () =>
     }));
 
 describe("withConvexQuery", () => {
+  test("retries once for both readers and cancels an unsent Add", async () => {
+    const frame = context.start();
+    const convex = reatomConvexClient(URL, clientOptions(server));
+    const reader = () =>
+      atom<{ id: number } | "skip">({ id: 1 }).extend(
+        withConvexQuery(convex, get),
+      );
+    const a = reader();
+    const b = reader();
+    const stop = frame.run(() => a.data.subscribe(noop));
+    const stopB = frame.run(() => b.data.subscribe(noop));
+    await settle();
+    server.open();
+    const sent = vi.spyOn(server.socket, "send");
+    const fail = () =>
+      server.transition([["notes:get", { id: 1 }, { error: "failed" }]]);
+    fail();
+    frame.run(() => {
+      expect(a.retry()).toBe(true);
+      expect(b.status()).toBe("loading");
+      expect(b.retry()).toBe(false);
+    });
+    await settle();
+    expect(sent).toHaveBeenCalledOnce();
+    expect(JSON.parse(sent.mock.calls[0][0]).modifications).toMatchObject([
+      { type: "Remove", queryId: 0 },
+      { type: "Add", queryId: 1, args: [{ id: 1 }] },
+    ]);
+    server.transition([["notes:get", { id: 1 }, { value: "fresh" }]]);
+    frame.run(() => {
+      expect([a.data(), b.data()]).toEqual(["fresh", "fresh"]);
+      expect(a.retry()).toBe(false);
+    });
+    fail();
+    frame.run(() => {
+      a.retry();
+      a.set({ id: 2 });
+    });
+    await settle();
+    server.transition([["notes:get", { id: 1 }, { value: "other" }]]);
+    frame.run(() => {
+      expect(a.data()).toBeUndefined();
+      expect(b.data()).toBe("other");
+      a.set("skip");
+      expect(a.retry()).toBe(false);
+    });
+    await settle();
+    sent.mockClear();
+    fail();
+    frame.run(() => b.retry());
+    stopB();
+    stop();
+    await settle();
+    expect(sent).toHaveBeenCalledOnce();
+    expect(JSON.parse(sent.mock.calls[0][0]).modifications).toMatchObject([
+      { type: "Remove" },
+    ]);
+    expect(server.querySet()).toEqual([]);
+    await frame.run(() => convex.close());
+  });
+
+  test("recomputes one failed handler for both readers", () => {
+    context.start().run(() => {
+      const convex = reatomConvexClientFake();
+      let calls = 0;
+      convex.handleQuery(get, () => {
+        if (++calls === 1) throw new Error("failed");
+        return "fresh";
+      });
+      const a = atom({ id: 1 }).extend(withConvexQuery(convex, get));
+      const b = atom({ id: 1 }).extend(withConvexQuery(convex, get));
+      expect(a.status()).toBe("error");
+      expect(b.retry()).toBe(true);
+      expect([a.data(), b.data()]).toEqual(["fresh", "fresh"]);
+      expect(calls).toBe(2);
+    });
+  });
+
   test("subscribes the atom's arguments and swaps them in one message", async () => {
     const frame = context.start();
     const convex = reatomConvexClient(URL, clientOptions(server));

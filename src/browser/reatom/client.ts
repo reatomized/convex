@@ -320,6 +320,8 @@ export interface ReatomQuery<T = Value> {
   /** The error the query failed with, a `ConvexError` when it carries data. */
   readonly error: Computed<Error | undefined>;
   readonly status: Computed<QueryStatus>;
+  /** Start a new subscription for all readers after an error. */
+  readonly retry: Action<[], boolean>;
 }
 
 /**
@@ -458,8 +460,8 @@ type ClientRuntime = {
   paginated: WeakCache<ReatomPaginatedQuery>;
   byId: Map<QueryId, QueryEntry>;
   nextQueryId: QueryId;
-  /** Entries with a query set change to send, by query id. */
-  pending: Map<QueryId, QueryEntry>;
+  /** A null entry removes a retired subscription id after a retry. */
+  pending: Map<QueryId, QueryEntry | null>;
   flushScheduled: boolean;
   flush: () => void;
   /** Paused for an auth token: query set and identity changes wait. */
@@ -762,8 +764,10 @@ export function reatomConvexClient(
 
   const takePending = (rt: ClientRuntime) => {
     const modifications: Array<AddQuery | RemoveQuery> = [];
-    for (const entry of rt.pending.values()) {
-      if (entry.op === "Add") {
+    for (const [queryId, entry] of rt.pending) {
+      if (entry === null) {
+        modifications.push({ type: "Remove", queryId });
+      } else if (entry.op === "Add") {
         modifications.push(addQuery(entry));
         entry.op = null;
       } else {
@@ -830,6 +834,20 @@ export function reatomConvexClient(
     scheduleFlush(rt);
   };
 
+  const resubscribe = (entry: QueryEntry) => {
+    const { rt, id } = entry;
+    if (rt.closed || id === null || entry.op !== null) return false;
+    // Keep the removal queued even if the last reader cancels the new Add.
+    rt.pending.set(id, null);
+    rt.byId.delete(id);
+    rt.outstandingQueriesOlderThanRestart.delete(id);
+    entry.server = undefined;
+    entry.journal = undefined;
+    connectEntry(entry);
+    ingest([entry], new Map());
+    return true;
+  };
+
   const createEntry = (
     rt: ClientRuntime,
     token: QueryToken,
@@ -859,6 +877,10 @@ export function reatomConvexClient(
       server: undefined,
       visible,
       journal: queryOptions?.journal,
+      retry: action(
+        () => entry.visible?.success === false && resubscribe(entry),
+        `${result.name}.retry`,
+      ),
       get data() {
         return (data ??= computed(() => {
           const current = result();
@@ -1229,6 +1251,7 @@ export function reatomConvexClient(
     rt.paused = false;
     rt.clearAuthOnResume = false;
     for (const entry of rt.pending.values()) {
+      if (entry === null) continue;
       if (entry.op === "Remove") forget(entry);
       else entry.op = null;
     }
