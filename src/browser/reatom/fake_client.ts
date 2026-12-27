@@ -274,7 +274,7 @@ export function reatomConvexClientFake(
   };
 
   let nextTraceId = 0;
-  const entries = new Map<string, ReatomQuery>();
+  const entries = new Map<string, ReatomQuery & { refresh: () => void }>();
   /** The handler outcomes of the queries in `entries`, without optimistic updates. */
   const outcomes = new Map<string, Computed<Outcome>>();
   const tokenOf = (udfPath: string, args: Record<string, Value>) =>
@@ -380,13 +380,17 @@ export function reatomConvexClientFake(
         ? { status: "loading" }
         : { status: "success", value: layer.value as Value };
     }, `${trace}.visible`);
-    const entry: ReatomQuery = {
+    const refresh = () => {
+      attempt.set((n) => n + 1);
+    };
+    const entry: ReatomQuery & { refresh: () => void } = {
+      refresh,
       token,
       udfPath,
       args,
       retry: action(() => {
         if (outcome().status !== "error") return false;
-        attempt.set((n) => n + 1);
+        refresh();
         return true;
       }, `${trace}.retry`),
       result: computed((): FunctionResult | undefined => {
@@ -436,6 +440,11 @@ export function reatomConvexClientFake(
       args,
       options,
       `${name}.paginatedQuery#${udfPath}#${nextTraceId++}`,
+      (first, previous) => {
+        // Cached later pages must also run again if loadMore reaches them.
+        for (const key of new Set([first, ...previous]))
+          entries.get(key)!.refresh();
+      },
     );
     paginated.set(token, created);
     return created;

@@ -329,6 +329,8 @@ export interface ConvexPaginatedQueryExt<Item> {
    * a page loads, once the query is exhausted, or while skipped.
    */
   readonly loadMore: Action<[numItems: number], boolean>;
+  /** Start from the first page, unless skipped. */
+  readonly restart: Action<[], boolean>;
 }
 
 /**
@@ -426,6 +428,11 @@ export function withConvexPaginatedQuery<Query extends QueryRef>(
         ),
       error: () =>
         computed(() => paginated()()?.error(), `${target.name}.error`),
+      restart: () =>
+        action(
+          () => paginated()()?.restart() ?? false,
+          `${target.name}.restart`,
+        ),
       loadMore: () =>
         action(
           (numItems: number) => paginated()()?.loadMore(numItems) ?? false,

@@ -1679,6 +1679,7 @@ export function reatomConvexClient(
       args,
       paginatedOptions,
       `${name}.paginatedQuery#${canonical}#${nextTraceId++}`,
+      (first) => resubscribe(lookup(first)!),
     );
     paginated.set(created);
     return created;

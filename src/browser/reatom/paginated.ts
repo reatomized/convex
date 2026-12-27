@@ -77,6 +77,8 @@ export interface ReatomPaginatedQuery<Item = Value> {
    * while a page loads or once the query is exhausted.
    */
   readonly loadMore: Action<[numItems: number], boolean>;
+  /** Discard loaded pages and request the first page again. */
+  readonly restart: Action<[], boolean>;
   /**
    * The page queries in use, splits included.
    *
@@ -104,6 +106,7 @@ export function reatomPaginatedQuery(
   args: Record<string, Value>,
   options: PaginatedOptions,
   name: string,
+  restartPages: (first: QueryToken, previous: QueryToken[]) => void,
 ): ReatomPaginatedQuery {
   const { initialNumItems, id } = options;
   const token = serializePaginatedPathAndArgs(udfPath, args, options);
@@ -275,6 +278,17 @@ export function reatomPaginatedQuery(
     return true;
   }, `${name}.loadMore`);
 
+  const pageTokens = () =>
+    Array.from(pages()!.pages.values(), ({ query }) => query.token);
+
+  const restart = action(() => {
+    const previous = pageTokens();
+    const next = firstPage();
+    pages.set(next);
+    restartPages(next.pages.get(0)!.query.token, previous);
+    return true;
+  }, `${name}.restart`);
+
   return {
     token,
     state,
@@ -282,7 +296,7 @@ export function reatomPaginatedQuery(
     status: computed(() => state().status, `${name}.status`),
     error: computed(() => state().error, `${name}.error`),
     loadMore,
-    pageTokens: () =>
-      Array.from(pages()!.pages.values(), ({ query }) => query.token),
+    restart,
+    pageTokens,
   };
 }

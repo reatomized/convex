@@ -313,6 +313,82 @@ describe("withConvexQuery", () => {
 });
 
 describe("withConvexPaginatedQuery", () => {
+  test("restarts at the original first page after a later error", async () => {
+    const frame = context.start();
+    const convex = reatomConvexClient(URL, clientOptions(server));
+    const notes = atom<{ tag: string } | "skip">({ tag: "a" }).extend(
+      withConvexPaginatedQuery(convex, page, { initialNumItems: 2, id: 7 }),
+    );
+    const first = {
+      tag: "a",
+      paginationOpts: { cursor: null, numItems: 2, id: 7 },
+    };
+    frame.run(() => notes.results.subscribe(noop));
+    await settle();
+    server.open();
+    server.transition([
+      [
+        "notes:page",
+        first,
+        { value: paginate([1, 2, 3], first.paginationOpts) },
+      ],
+    ]);
+    frame.run(() => notes.loadMore(1));
+    await settle();
+    server.transition([
+      [
+        "notes:page",
+        { tag: "a", paginationOpts: { cursor: "2", numItems: 1, id: 7 } },
+        { error: "failed" },
+      ],
+    ]);
+    frame.run(() => {
+      expect(notes.error()).toBeDefined();
+      expect(notes.restart()).toBe(true);
+      expect(notes.error()).toBeUndefined();
+      expect(notes.results()).toEqual([]);
+      expect(notes.status()).toBe("LoadingFirstPage");
+    });
+    await settle();
+    expect(server.querySet()).toHaveLength(1);
+    server.transition([
+      ["notes:page", first, { value: paginate([4], first.paginationOpts) }],
+    ]);
+    frame.run(() => {
+      expect(notes.results()).toEqual([4]);
+      notes.set("skip");
+      expect(notes.restart()).toBe(false);
+    });
+    await frame.run(() => convex.close());
+  });
+
+  test("restarts failed first and later pages on the fake", () => {
+    context.start().run(() => {
+      const convex = reatomConvexClientFake();
+      const failed = new Set<string | null>();
+      convex.handleQuery(page, ({ paginationOpts }) => {
+        if (!failed.has(paginationOpts.cursor)) {
+          failed.add(paginationOpts.cursor);
+          throw new Error("failed");
+        }
+        return paginate([1, 2], paginationOpts);
+      });
+      const notes = convex.paginatedQuery(
+        page,
+        { tag: "a" },
+        { initialNumItems: 1 },
+      );
+      expect(notes.error()).toBeDefined();
+      notes.restart();
+      expect(notes.results()).toEqual([1]);
+      notes.loadMore(1);
+      expect(notes.error()).toBeDefined();
+      notes.restart();
+      notes.loadMore(1);
+      expect(notes.results()).toEqual([1, 2]);
+    });
+  });
+
   test("pages through the atom's arguments and skips", () => {
     const frame = context.start();
     const convex = reatomConvexClientFake();

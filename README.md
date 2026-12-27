@@ -105,13 +105,13 @@ const loadNote = action((id: Id<"notes">) => ({ id }), "loadNote").extend(
 const loaded = await wrap(loadNote(id));
 ```
 
-| Extension                  | On                                   | Adds                                                 |
-| -------------------------- | ------------------------------------ | ---------------------------------------------------- |
-| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `retry`, `query` |
-| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `query`    |
-| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`                |
-| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates  |
-| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                      |
+| Extension                  | On                                   | Adds                                                         |
+| -------------------------- | ------------------------------------ | ------------------------------------------------------------ |
+| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `retry`, `query`         |
+| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `restart`, `query` |
+| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`                        |
+| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates          |
+| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                              |
 
 - `withConvexQuery(client, ref, options)` on an atom adds the atoms of the
   `convex.query` entry for the current arguments, `query`. Equal arguments share
@@ -123,7 +123,9 @@ const loaded = await wrap(loadNote(id));
   new result. A skipped, loading or successful query returns false.
 - `withConvexPaginatedQuery(client, ref, { initialNumItems, id })` takes the
   arguments without `paginationOpts`. While skipped, `results` is empty and
-  `status` is `Skipped`.
+  `status` is `Skipped`. Call `notes.restart()` to discard the shared page list
+  and request the first page with the same arguments, id and initial size. It
+  returns false while skipped.
 - With `keepPreviousData: true`, `data` and `results` keep the previous
   arguments' value while the new ones load, as Convex's `useStableQuery` recipe
   does; `status` still reports loading.
