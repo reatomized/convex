@@ -12,6 +12,7 @@ export type {
   Transition,
 } from "./client.js";
 export {
+  reatomConvexMutation,
   updateQuery,
   updateStore,
   withConvexAction,

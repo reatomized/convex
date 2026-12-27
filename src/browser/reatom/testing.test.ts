@@ -7,6 +7,7 @@ import {
 } from "convex/server";
 import type { OptimisticLocalStore } from "convex/browser";
 import { ConvexError } from "convex/values";
+import { withConvexQuery } from "./extensions.js";
 import { reatomAuthState } from "./auth_state.js";
 import { reatomConvexClient, type ReatomConvexClient } from "./client.js";
 import { clientOptions, FakeServer, settle } from "./parity_test_helpers.js";
@@ -42,6 +43,72 @@ const page = makeFunctionReference<
   { paginationOpts: PaginationOptions },
   PaginationResult<number>
 >("notes:page");
+
+test("consumes a failure once across one-shot query subscriptions", async () => {
+  const frame = context.start();
+  const convex = reatomConvexClientFake();
+  const load = action((id: number) => ({ id })).extend(
+    withConvexQuery(convex, get),
+  );
+  frame.run(() => {
+    convex.handleQuery(get, ({ id }) => String(id));
+    convex.failNext(get, new Error("once"));
+  });
+  await expect(frame.run(() => load(1))).rejects.toThrow("once");
+  await expect(frame.run(() => load(1))).resolves.toBe("1");
+});
+
+test("holds one query and fails it once on release", () => {
+  const frame = context.start();
+  const convex = reatomConvexClientFake();
+  const error = new ConvexError("blocked");
+  const release = frame.run(() => {
+    convex.handleQuery(get, ({ id }) => String(id));
+    const query = convex.query(get, { id: 1 });
+    const other = convex.query(get, { id: 2 });
+    expect(query.data()).toBe("1");
+    const release = convex.hold(get, ({ id }) => id === 1);
+    convex.failNext(get, error, ({ id }) => id === 1);
+    expect(other.data()).toBe("2");
+    expect(query.status()).toBe("loading");
+    return release;
+  });
+  context.start().run(() => {
+    convex.handleQuery(get, () => "independent");
+    expect(convex.query(get, { id: 1 }).data()).toBe("independent");
+  });
+  release();
+  release();
+  frame.run(() => {
+    const query = convex.query(get, { id: 1 });
+    expect(query.error()).toBe(error);
+    expect(query.retry()).toBe(true);
+    expect(query.data()).toBe("1");
+  });
+});
+
+test("holds matching writes and rejects only one matching action", async () => {
+  const frame = context.start();
+  const { convex, notes } = withNotes(frame);
+  const release = frame.run(() =>
+    convex.hold(add, ({ text }) => text === "later"),
+  );
+  const pending = frame.run(() => convex.mutation(add, { text: "later" }));
+  await frame.run(() => convex.mutation(add, { text: "now" }));
+  frame.run(() => {
+    expect(notes()).toEqual(["now"]);
+    expect(convex.connectionState().inflightMutations).toBe(1);
+    convex.handleAction(send, ({ to }) => to);
+    convex.failNext(send, new Error("offline"), ({ to }) => to === "a");
+  });
+  release();
+  await pending;
+  expect(frame.run(() => notes())).toEqual(["now", "later"]);
+  const mail = (to: string) => frame.run(() => convex.action(send, { to }));
+  await expect(mail("b")).resolves.toBe("b");
+  await expect(mail("a")).rejects.toThrow("offline");
+  await expect(mail("a")).resolves.toBe("a");
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

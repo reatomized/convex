@@ -38,6 +38,7 @@ import { convexToJson, type Value } from "convex/values";
 import type { FunctionResult } from "../sync/function_result.js";
 import type { PaginationStatus } from "../sync/pagination.js";
 import { functionError } from "./errors.js";
+import { functionName } from "./client.js";
 import type {
   ActionRef,
   ArgsOf,
@@ -124,6 +125,8 @@ export interface ConvexQueryExt<T> {
   readonly status: Computed<ConvexQueryStatus>;
   /** Whether the query is not loading: it has a result or is skipped. */
   readonly ready: Computed<boolean>;
+  /** Retry the current query after an error. */
+  readonly retry: Action<[], boolean>;
 }
 
 /**
@@ -263,6 +266,8 @@ export function withConvexQuery<Query extends QueryRef>(
     // update recomputes as many atoms as reading the entry directly.
     const ext: ConvexQueryExt<T> = defineLazy(target, {
       query: entryOf,
+      retry: () =>
+        action(() => entryOf()()?.retry() ?? false, `${target.name}.retry`),
       // A computed that takes its previous state costs more to build, so only
       // `keepPreviousData` gets one.
       data: () =>
@@ -325,6 +330,8 @@ export interface ConvexPaginatedQueryExt<Item> {
    * a page loads, once the query is exhausted, or while skipped.
    */
   readonly loadMore: Action<[numItems: number], boolean>;
+  /** Start from the first page, unless skipped. */
+  readonly restart: Action<[], boolean>;
 }
 
 /**
@@ -338,8 +345,8 @@ export type ConvexPaginatedQueryOptions = {
   /** Queries with equal arguments and `id` share their pages; `-1` by default. */
   id?: number;
   /**
-   * While the first page for new arguments loads, `results` keeps the items
-   * of the previous ones instead of an empty list. `status` still reports
+   * While the first page loads after an argument change or restart,
+   * `results` keeps the displayed items. `status` still reports
    * `LoadingFirstPage`.
    */
   keepPreviousData?: boolean;
@@ -422,6 +429,11 @@ export function withConvexPaginatedQuery<Query extends QueryRef>(
         ),
       error: () =>
         computed(() => paginated()()?.error(), `${target.name}.error`),
+      restart: () =>
+        action(
+          () => paginated()()?.restart() ?? false,
+          `${target.name}.restart`,
+        ),
       loadMore: () =>
         action(
           (numItems: number) => paginated()()?.loadMore(numItems) ?? false,
@@ -746,6 +758,31 @@ export function withConvexMutation<
       ),
       withAsync(asyncOptions),
     ) as any;
+}
+
+/**
+ * A mutation action that passes its argument object directly to the client.
+ * The function path names the action.
+ *
+ * @public
+ */
+export function reatomConvexMutation<
+  Mutation extends MutationRef,
+  Err = Error,
+  EmptyErr = undefined,
+>(
+  client: ConvexClientSource,
+  mutation: Mutation,
+  options?: ConvexMutationOptions<ArgsOf<Mutation>, Err, EmptyErr>,
+): ConvexCallAction<
+  Action<[ArgsOf<Mutation>]>,
+  ReturnOf<Mutation>,
+  Err | EmptyErr
+> {
+  return action(
+    (args: ArgsOf<Mutation>) => args,
+    functionName(mutation),
+  ).extend(withConvexMutation(client, mutation, options));
 }
 
 /**

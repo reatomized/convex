@@ -12,6 +12,7 @@ import {
   atom,
   computed,
   context,
+  noop,
   peek,
   wrap,
   type Atom,
@@ -42,6 +43,7 @@ import type {
   ReatomConvexClient,
   ReatomQuery,
 } from "./client.js";
+import { withConnectionHooks } from "./connection_hooks.js";
 import { identityFromToken } from "./fake_auth.js";
 import type { OptimisticLocalStore, OptimisticUpdate } from "convex/browser";
 import { reatomPaginatedQuery, ReatomPaginatedQuery } from "./paginated.js";
@@ -160,6 +162,17 @@ export interface ReatomConvexClientFake extends ReatomConvexClient {
    * Requests still run while it is `false`.
    */
   readonly connected: Atom<boolean>;
+  /** Keep matching queries loading and calls pending until release. */
+  hold<Ref extends FunctionReference<FunctionType>>(
+    ref: Ref,
+    match?: (args: FunctionArgs<Ref>) => boolean,
+  ): () => void;
+  /** Fail one matching handler invocation. */
+  failNext<Ref extends FunctionReference<FunctionType>>(
+    ref: Ref,
+    error?: Error,
+    match?: (args: FunctionArgs<Ref>) => boolean,
+  ): void;
   /** Functions called without a handler in the current frame, once each. */
   readonly unhandled: readonly MissingHandlerError[];
   /**
@@ -274,7 +287,39 @@ export function reatomConvexClientFake(
   };
 
   let nextTraceId = 0;
-  const entries = new Map<string, ReatomQuery>();
+  const entries = new Map<string, ReatomQuery & { refresh: () => void }>();
+  type Match = (path: string, args: Record<string, Value>) => boolean;
+  type Hold = { matches: Match; promise: Promise<void> };
+  type Failure = { matches: Match; error: Error };
+  const controls = atom(
+    () => ({
+      holds: new Set<Hold>(),
+      failures: new Set<Failure>(),
+    }),
+    `${name}._controls`,
+  );
+  const matcher = (
+    ref: FunctionReference<FunctionType>,
+    match?: (args: any) => boolean,
+  ): Match => {
+    const path = functionName(ref);
+    return (udfPath, args) => path === udfPath && (!match || match(args));
+  };
+  const refreshMatching = (matches: Match) => {
+    for (const entry of entries.values()) {
+      if (matches(entry.udfPath, entry.args)) entry.refresh();
+    }
+  };
+  const takeFailure = (path: string, args: Record<string, Value>) => {
+    const { failures } = peek(controls);
+    for (const failure of failures) {
+      if (failure.matches(path, args)) {
+        failures.delete(failure);
+        return failure.error;
+      }
+    }
+  };
+
   /** The handler outcomes of the queries in `entries`, without optimistic updates. */
   const outcomes = new Map<string, Computed<Outcome>>();
   const tokenOf = (udfPath: string, args: Record<string, Value>) =>
@@ -349,11 +394,27 @@ export function reatomConvexClientFake(
     const existing = entries.get(token);
     if (existing !== undefined) return existing;
     const trace = `${name}.query#${udfPath}#${nextTraceId++}`;
+    const attempt = atom(0, `${trace}.attempt`);
+    // Only injected errors expire when their last reader disconnects.
+    const failureLifetime = atom(0, `${trace}.failureLifetime`).extend(
+      withConnectionHooks(noop, () => {
+        failureLifetime.set((n) => n + 1);
+      }),
+    );
     const handlerOutcome = computed((): Outcome => {
+      attempt();
       const handler = handlers().query.get(udfPath);
       if (handler === undefined) throw miss("query", udfPath);
       let returned: unknown;
       try {
+        for (const hold of peek(controls).holds) {
+          if (hold.matches(udfPath, args)) return { status: "loading" };
+        }
+        const failure = takeFailure(udfPath, args);
+        if (failure) {
+          failureLifetime();
+          return { status: "error", error: failure };
+        }
         returned = handler(args, functionContext());
       } catch (error) {
         return { status: "error", error: asError(error) };
@@ -378,10 +439,19 @@ export function reatomConvexClientFake(
         ? { status: "loading" }
         : { status: "success", value: layer.value as Value };
     }, `${trace}.visible`);
-    const entry: ReatomQuery = {
+    const refresh = () => {
+      attempt.set((n) => n + 1);
+    };
+    const entry: ReatomQuery & { refresh: () => void } = {
+      refresh,
       token,
       udfPath,
       args,
+      retry: action(() => {
+        if (outcome().status !== "error") return false;
+        refresh();
+        return true;
+      }, `${trace}.retry`),
       result: computed((): FunctionResult | undefined => {
         const current = outcome();
         if (current.status === "loading") return undefined;
@@ -429,6 +499,11 @@ export function reatomConvexClientFake(
       args,
       options,
       `${name}.paginatedQuery#${udfPath}#${nextTraceId++}`,
+      (first, previous) => {
+        // Cached later pages must also run again if loadMore reaches them.
+        for (const key of new Set([first, ...previous]))
+          entries.get(key)!.refresh();
+      },
     );
     paginated.set(token, created);
     return created;
@@ -456,6 +531,12 @@ export function reatomConvexClientFake(
         try {
           // The server gets its own copy of the arguments.
           const serverArgs = jsonToConvex(convexToJson(args));
+          const waits = Array.from(peek(controls).holds)
+            .filter((hold) => hold.matches(udfPath, args))
+            .map((hold) => hold.promise);
+          if (waits.length) await wrap(Promise.all(waits));
+          const failure = takeFailure(udfPath, args);
+          if (failure) throw failure;
           const returned = handler(serverArgs, functionContext());
           if (!(returned instanceof Promise)) settle();
           return received(type, udfPath, await wrap(Promise.resolve(returned)));
@@ -585,6 +666,27 @@ export function reatomConvexClientFake(
     setAuth,
     clearAuth,
     close: action(() => Promise.resolve(), `${name}.close`),
+    hold(ref, match) {
+      const matches = matcher(ref, match);
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const hold = { matches, promise };
+      const { holds } = peek(controls);
+      holds.add(hold);
+      refreshMatching(matches);
+      return wrap(() => {
+        if (!holds.delete(hold)) return;
+        release();
+        refreshMatching(matches);
+      });
+    },
+    failNext(ref, error = new Error("Request failed"), match) {
+      const matches = matcher(ref, match);
+      peek(controls).failures.add({ matches, error });
+      refreshMatching(matches);
+    },
     handleQuery: (query, handler) => register("query", query, handler),
     handleMutation: (mutation, handler) =>
       register("mutation", mutation, handler),

@@ -105,25 +105,31 @@ const loadNote = action((id: Id<"notes">) => ({ id }), "loadNote").extend(
 const loaded = await wrap(loadNote(id));
 ```
 
-| Extension                  | On                                   | Adds                                                |
-| -------------------------- | ------------------------------------ | --------------------------------------------------- |
-| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `query`         |
-| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `query`   |
-| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`               |
-| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates |
-| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                     |
+| Extension                  | On                                   | Adds                                                         |
+| -------------------------- | ------------------------------------ | ------------------------------------------------------------ |
+| `withConvexQuery`          | an atom of the arguments or `"skip"` | `data`, `error`, `status`, `ready`, `retry`, `query`         |
+| `withConvexPaginatedQuery` | an atom of the arguments or `"skip"` | `results`, `status`, `error`, `loadMore`, `restart`, `query` |
+| `withConvexQuery`          | an action that returns the arguments | returns the first result; `withAsync`                        |
+| `withConvexMutation`       | an action that returns the arguments | returns the result; `withAsync`; optimistic updates          |
+| `withConvexAction`         | an action that returns the arguments | returns the result; `withAsync`                              |
 
 - `withConvexQuery(client, ref, options)` on an atom adds the atoms of the
   `convex.query` entry for the current arguments, `query`. Equal arguments share
   one entry. When the arguments change, the new query replaces the old one in
   one `ModifyQuerySet`. `"skip"` subscribes nothing: `status` is `skipped`,
   `ready` is true and `query` is `undefined`.
+- After an error, call `note.retry()` on the atom or its query entry. It returns
+  true when it starts a new subscription. All readers of the same entry see the
+  new result. A skipped, loading or successful query returns false.
 - `withConvexPaginatedQuery(client, ref, { initialNumItems, id })` takes the
   arguments without `paginationOpts`. While skipped, `results` is empty and
-  `status` is `Skipped`.
+  `status` is `Skipped`. Call `notes.restart()` to discard the shared page list
+  and request the first page with the same arguments, id and initial size. It
+  returns false while skipped.
 - With `keepPreviousData: true`, `data` and `results` keep the previous
-  arguments' value while the new ones load, as Convex's `useStableQuery` recipe
-  does; `status` still reports loading.
+  arguments' value while the new ones load. During a restart, `results` also
+  keeps the displayed items until the first page loads. The status still reports
+  loading.
 - On an action, `withConvexQuery` subscribes the query until its first result,
   resolves with it or rejects with its error, and unsubscribes. A query that
   another atom holds and that already has a result resolves at once. An abort of
@@ -144,6 +150,18 @@ const loaded = await wrap(loadNote(id));
   function's arguments. Like Reatom's own extensions, a query atom whose state
   doesn't fit gets a `withConvexQuery_ERROR` property instead of the query
   atoms.
+
+Use `reatomConvexMutation` when the caller already has the argument object. The
+action takes one object, including `{}` for a mutation without arguments. It
+accepts the same options as `withConvexMutation` and exposes the same async
+state.
+
+```ts
+import { reatomConvexMutation } from "@reatomized/convex";
+
+const save = reatomConvexMutation(convex, api.notes.add);
+await wrap(save({ text: "Hello" }));
+```
 
 ### Optimistic updates
 
@@ -286,6 +304,13 @@ convex.handleMutation(api.notes.add, ({ text }, { identity }) => {
   `identity` is also settable.
 - `paginatedQuery` pages through a query handler's results;
   `paginate(items, paginationOpts)` cuts a page from an array.
+- `const release = convex.hold(api.notes.get, ({ id }) => id === noteId)` keeps
+  matching queries loading. Matching mutations and actions wait before they run
+  their handlers. Call `release()` to continue.
+- `convex.failNext(api.notes.get, new Error("Offline"), ({ id }) => id === noteId)`
+  fails the next matching call or query evaluation. A held query consumes the
+  error on release. Use `retry()` to run a failed query again. Both controls
+  accept a reference alone to match all arguments. Register handlers first.
 - `connected` and `isRefreshingAuth` set what the client reports.
 - Handlers and state are per Reatom context, like the real client's. Register
   handlers inside the frame that uses them.
