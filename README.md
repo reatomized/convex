@@ -291,6 +291,13 @@ convex.handleMutation(api.notes.add, ({ text }, { identity }) => {
   `identity` is also settable.
 - `paginatedQuery` pages through a query handler's results;
   `paginate(items, paginationOpts)` cuts a page from an array.
+- `const release = convex.hold(api.notes.get, ({ id }) => id === noteId)` keeps
+  matching queries loading. Matching mutations and actions wait before they run
+  their handlers. Call `release()` to continue.
+- `convex.failNext(api.notes.get, new Error("Offline"), ({ id }) => id === noteId)`
+  fails the next matching call or query evaluation. A held query consumes the
+  error on release. Use `retry()` to run a failed query again. Both controls
+  accept a reference alone to match all arguments. Register handlers first.
 - `connected` and `isRefreshingAuth` set what the client reports.
 - Handlers and state are per Reatom context, like the real client's. Register
   handlers inside the frame that uses them.
