@@ -77,7 +77,7 @@ export interface ReatomPaginatedQuery<Item = Value> {
    * while a page loads or once the query is exhausted.
    */
   readonly loadMore: Action<[numItems: number], boolean>;
-  /** Discard loaded pages and request the first page again. */
+  /** Reset the list. Active readers subscribe to the first page again. */
   readonly restart: Action<[], boolean>;
   /**
    * The page queries in use, splits included.
@@ -203,11 +203,13 @@ export function reatomPaginatedQuery(
     return next;
   };
 
+  const restartCount = atom(0, `${name}.restartCount`);
   const pages: Atom<PageList | null> = atom<PageList | null>(
     null,
     `${name}.pages`,
   ).extend(
     withComputed((current) => {
+      restartCount();
       const next = startSplits(completeSplits(current ?? firstPage()));
       // Exactly the pages in the list are read, so a replaced page drops.
       for (const { query } of next.pages.values()) query.result();
@@ -284,8 +286,10 @@ export function reatomPaginatedQuery(
   const restart = action(() => {
     const previous = pageTokens();
     const next = firstPage();
-    pages.set(next);
     restartPages(next.pages.get(0)!.query.token, previous);
+    pages.set(next);
+    // After a split the first page is absent from the dependencies of pages.
+    restartCount.set((count) => count + 1);
     return true;
   }, `${name}.restart`);
 

@@ -344,6 +344,142 @@ describe("withConvexQuery", () => {
 });
 
 describe("withConvexPaginatedQuery", () => {
+  test("drops both halves on restart and subscribes the next split", async () => {
+    const frame = context.start();
+    const convex = reatomConvexClient(URL, clientOptions(server));
+    const notes = frame.run(() =>
+      convex.paginatedQuery(page, { tag: "a" }, { initialNumItems: 2 }),
+    );
+    frame.run(() => notes.state.subscribe(noop));
+    await settle();
+    server.open();
+    const args = (cursor: string | null, endCursor?: string) => ({
+      tag: "a",
+      paginationOpts: {
+        cursor,
+        numItems: 2,
+        id: -1,
+        ...(endCursor ? { endCursor } : {}),
+      },
+    });
+    const split = () =>
+      server.transition([
+        [
+          "notes:page",
+          args(null),
+          {
+            value: {
+              page: [1, 2, 3, 4],
+              isDone: false,
+              continueCursor: "4",
+              splitCursor: "2",
+              pageStatus: "SplitRequired",
+            },
+          },
+        ],
+      ]);
+    split();
+    await settle();
+    server.transition([
+      [
+        "notes:page",
+        args(null, "2"),
+        { value: { page: [1, 2], isDone: false, continueCursor: "2" } },
+      ],
+      [
+        "notes:page",
+        args("2", "4"),
+        { value: { page: [3, 4], isDone: false, continueCursor: "4" } },
+      ],
+    ]);
+    await settle();
+    expect(server.querySet()).toHaveLength(2);
+    frame.run(() => notes.restart());
+    await settle();
+    expect(server.querySet()).toHaveLength(1);
+    split();
+    await settle();
+    expect(server.querySet()).toHaveLength(3);
+    await frame.run(() => convex.close());
+  });
+
+  test("refreshes a failed later page shared by two lists", async () => {
+    const frame = context.start();
+    const convex = reatomConvexClient(URL, clientOptions(server));
+    const listOf = (initialNumItems: number) =>
+      frame.run(() =>
+        convex.paginatedQuery(page, { tag: "a" }, { initialNumItems }),
+      );
+    const a = listOf(2);
+    const b = listOf(3);
+    frame.run(() => {
+      a.state.subscribe(noop);
+      b.state.subscribe(noop);
+    });
+    await settle();
+    server.open();
+    const args = (numItems: number, cursor: string | null = null) => ({
+      tag: "a",
+      paginationOpts: { numItems, cursor, id: -1 },
+    });
+    const first = { value: { page: [1], isDone: false, continueCursor: "c" } };
+    server.transition([
+      ["notes:page", args(2), first],
+      ["notes:page", args(3), first],
+    ]);
+    frame.run(() => {
+      a.loadMore(1);
+      b.loadMore(1);
+    });
+    await settle();
+    server.transition([["notes:page", args(1, "c"), { error: "bad" }]]);
+    frame.run(() => {
+      expect(b.error()).toBeDefined();
+      a.restart();
+    });
+    await settle();
+    server.transition([["notes:page", args(2), first]]);
+    frame.run(() => {
+      a.loadMore(1);
+      expect(a.error()).toBeUndefined();
+      expect(b.status()).toBe("LoadingMore");
+    });
+    server.transition([
+      [
+        "notes:page",
+        args(1, "c"),
+        { value: { page: [2], isDone: true, continueCursor: "d" } },
+      ],
+    ]);
+    frame.run(() => {
+      expect(a.results()).toEqual([1, 2]);
+      expect(b.results()).toEqual([1, 2]);
+    });
+    await frame.run(() => convex.close());
+  });
+
+  test("keeps the displayed items during restart with keepPreviousData", () => {
+    context.start().run(() => {
+      const convex = reatomConvexClientFake();
+      convex.handleQuery(page, ({ paginationOpts }) =>
+        paginate([1, 2], paginationOpts),
+      );
+      const notes = atom({ tag: "a" }).extend(
+        withConvexPaginatedQuery(convex, page, {
+          initialNumItems: 2,
+          keepPreviousData: true,
+        }),
+      );
+      expect(notes.results()).toEqual([1, 2]);
+      const release = convex.hold(page);
+      notes.restart();
+      expect(notes.status()).toBe("LoadingFirstPage");
+      expect(notes.results()).toEqual([1, 2]);
+      release();
+      expect(notes.status()).toBe("Exhausted");
+    });
+  });
+
   test("restarts at the original first page after a later error", async () => {
     const frame = context.start();
     const convex = reatomConvexClient(URL, clientOptions(server));

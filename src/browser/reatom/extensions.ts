@@ -345,8 +345,8 @@ export type ConvexPaginatedQueryOptions = {
   /** Queries with equal arguments and `id` share their pages; `-1` by default. */
   id?: number;
   /**
-   * While the first page for new arguments loads, `results` keeps the items
-   * of the previous ones instead of an empty list. `status` still reports
+   * While the first page loads after an argument change or restart,
+   * `results` keeps the displayed items. `status` still reports
    * `LoadingFirstPage`.
    */
   keepPreviousData?: boolean;

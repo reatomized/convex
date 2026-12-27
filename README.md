@@ -127,8 +127,9 @@ const loaded = await wrap(loadNote(id));
   and request the first page with the same arguments, id and initial size. It
   returns false while skipped.
 - With `keepPreviousData: true`, `data` and `results` keep the previous
-  arguments' value while the new ones load, as Convex's `useStableQuery` recipe
-  does; `status` still reports loading.
+  arguments' value while the new ones load. During a restart, `results` also
+  keeps the displayed items until the first page loads. The status still reports
+  loading.
 - On an action, `withConvexQuery` subscribes the query until its first result,
   resolves with it or rejects with its error, and unsubscribes. A query that
   another atom holds and that already has a result resolves at once. An abort of

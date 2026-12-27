@@ -1679,7 +1679,13 @@ export function reatomConvexClient(
       args,
       paginatedOptions,
       `${name}.paginatedQuery#${canonical}#${nextTraceId++}`,
-      (first) => resubscribe(lookup(first)!),
+      (first, previous) => {
+        resubscribe(lookup(first)!);
+        // Another list can still hold a failed page at the same cursor.
+        for (const token of previous) {
+          if (token !== first) lookup(token)?.retry();
+        }
+      },
     );
     paginated.set(created);
     return created;
